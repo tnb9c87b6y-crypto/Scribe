@@ -13,6 +13,7 @@ jobs:
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
       SCRIBE_KEY: ${{ secrets.SCRIBE_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,12 +21,12 @@ jobs:
           python-version: '3.11'
       - name: Check the secrets are set
         run: |
-          for v in MODAL_TOKEN_ID MODAL_TOKEN_SECRET SCRIBE_KEY; do
+          for v in MODAL_TOKEN_ID MODAL_TOKEN_SECRET SCRIBE_KEY GROQ_API_KEY; do
             if [ -z "${!v}" ]; then echo "::error::Add $v under Settings > Secrets and variables > Actions"; exit 1; fi
           done
       - run: pip install modal==1.6.4
       - name: Save the app password in Modal
-        run: modal secret create scribe-key SCRIBE_KEY="$SCRIBE_KEY" --force
+        run: modal secret create scribe-key SCRIBE_KEY="$SCRIBE_KEY" GROQ_API_KEY="$GROQ_API_KEY" --force
       - name: Deploy
         run: modal deploy server/scribe_server.py
       - name: Show the server address

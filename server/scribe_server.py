@@ -1,4 +1,6 @@
-"""Scribe's private transcription server, running on Modal.
+"""Scribe's private transcription server, running on Modal (no GPU needed).
+
+Speech recognition (Whisper large-v3) and translation run on Groq's free API.
 
 Deployed automatically by .github/workflows/deploy-server.yml.
 Everything is protected by the SCRIBE_KEY password; audio is processed and then discarded.
@@ -8,26 +10,13 @@ import re
 import modal
 
 APP_NAME = "scribe"
-WHISPER = "openai/whisper-large-v3-turbo"
-TO_EN = "Helsinki-NLP/opus-mt-ar-en"
-TO_AR = "Helsinki-NLP/opus-mt-en-ar"
+GROQ = "https://api.groq.com/openai/v1"
+ASR_MODEL = "whisper-large-v3"
+LLM_MODEL = "openai/gpt-oss-120b"
+# A short mixed sample nudges Whisper to keep English words in English inside Arabic speech.
+MIXED_HINT = "هلق رح نحكي عن الـ KYC review و الـ source of funds، okay؟"
 
-
-def download_models():
-    from huggingface_hub import snapshot_download
-    for m in (WHISPER, TO_EN, TO_AR):
-        snapshot_download(m, ignore_patterns=["*.msgpack", "*.h5", "*.ot", "flax_*", "tf_*"])
-
-
-gpu_image = (
-    modal.Image.debian_slim(python_version="3.11")
-    .apt_install("ffmpeg")
-    .pip_install(
-        "torch==2.5.1", "transformers==4.46.3", "accelerate==1.1.1", "sentencepiece==0.2.0",
-        "sacremoses==0.1.1", "huggingface_hub==0.26.2", "numpy<2", "yt-dlp",
-    )
-    .run_function(download_models)
-)
+image = modal.Image.debian_slim(python_version="3.11").apt_install("ffmpeg").pip_install("requests==2.32.3", "yt-dlp")
 web_image = modal.Image.debian_slim(python_version="3.11").pip_install("fastapi[standard]==0.115.5", "python-multipart==0.0.17")
 
 app = modal.App(APP_NAME)
@@ -40,44 +29,60 @@ def clean(t: str) -> str:
     return re.sub(r"\s{2,}", " ", t).strip()
 
 
-@app.cls(gpu="T4", image=gpu_image, timeout=3600, scaledown_window=90)
+@app.cls(image=image, secrets=[key_secret], cpu=2.0, memory=2048, timeout=3600, scaledown_window=60)
 class Engine:
-    @modal.enter()
-    def load(self):
-        import torch
-        from transformers import pipeline
-        self.asr = pipeline("automatic-speech-recognition", model=WHISPER, torch_dtype=torch.float16, device="cuda:0")
-        self.tr = {
-            "en": pipeline("translation", model=TO_EN, device="cuda:0"),
-            "ar": pipeline("translation", model=TO_AR, device="cuda:0"),
-        }
+    def _groq(self, path, **kw):
+        import time
+        import requests
+        for attempt in range(6):
+            r = requests.post(GROQ + path, headers={"Authorization": "Bearer " + os.environ["GROQ_API_KEY"]}, timeout=300, **kw)
+            if r.status_code == 429:
+                time.sleep(min(float(r.headers.get("retry-after") or 20), 60))
+                continue
+            if r.status_code == 401:
+                raise ValueError("Groq rejected the API key. Check the GROQ_API_KEY secret.")
+            if not r.ok:
+                raise ValueError("Groq error " + str(r.status_code) + ": " + r.text[:300])
+            return r.json()
+        raise ValueError("Groq's free limit is busy right now (about 2 hours of audio per hour). Try again a bit later.")
 
-    def _decode(self, path: str):
+    def _run(self, cmd):
         import subprocess
-        import numpy as np
-        raw = subprocess.run(
-            ["ffmpeg", "-nostdin", "-i", path, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
-            capture_output=True, check=True,
-        ).stdout
-        return np.frombuffer(raw, np.float32).copy()
+        return subprocess.run(cmd, capture_output=True, check=True, text=True).stdout
 
     def _transcribe_file(self, path: str, language: str):
-        audio = self._decode(path)
-        if audio.size < 1600:
-            raise ValueError("The recording is empty or too short.")
-        gen = {"task": "transcribe", "no_repeat_ngram_size": 6}
-        if language in ("arabic", "english"):
-            gen["language"] = language
-        out = self.asr({"raw": audio, "sampling_rate": 16000}, chunk_length_s=30, batch_size=8,
-                       return_timestamps=True, generate_kwargs=gen)
-        segs = []
-        for c in out.get("chunks") or [{"timestamp": (0, audio.size / 16000), "text": out.get("text", "")}]:
-            text = clean(c.get("text") or "")
-            if not text:
-                continue
-            s, e = c.get("timestamp") or (0, None)
-            segs.append({"start": float(s or 0), "end": float(e) if e is not None else None, "text": text})
-        return {"duration": audio.size / 16000, "segments": segs}
+        import glob
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            # Small mono files in 10-minute parts keep every upload far below Groq's 25 MB limit.
+            try:
+                self._run(["ffmpeg", "-nostdin", "-i", path, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "24k",
+                           "-f", "segment", "-segment_time", "600", "-reset_timestamps", "1", os.path.join(d, "part%03d.ogg")])
+            except Exception:
+                raise ValueError("Couldn't read that file. Try an audio or video file such as m4a, mp3, wav or mp4.")
+            parts = sorted(glob.glob(os.path.join(d, "part*.ogg")))
+            if not parts:
+                raise ValueError("The recording is empty.")
+            segs, off = [], 0.0
+            for p in parts:
+                dur = float(self._run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", p]).strip() or 0)
+                if dur < 0.3:
+                    continue
+                form = {"model": ASR_MODEL, "response_format": "verbose_json", "temperature": "0"}
+                if language == "arabic":
+                    form["language"] = "ar"
+                elif language == "english":
+                    form["language"] = "en"
+                if language != "english":
+                    form["prompt"] = MIXED_HINT
+                with open(p, "rb") as f:
+                    res = self._groq("/audio/transcriptions", files={"file": ("audio.ogg", f, "audio/ogg")}, data=form)
+                for s in res.get("segments") or [{"start": 0, "end": dur, "text": res.get("text", "")}]:
+                    text = clean(s.get("text") or "")
+                    if text and text.strip(" .،") != MIXED_HINT.strip(" .،"):
+                        segs.append({"start": off + float(s.get("start") or 0), "end": off + float(s.get("end") or 0), "text": text})
+                off += dur
+            return {"duration": off, "segments": segs}
 
     @modal.method()
     def transcribe(self, data: bytes, language: str = ""):
@@ -89,8 +94,8 @@ class Engine:
 
     @modal.method()
     def youtube(self, url: str, language: str = ""):
-        import tempfile
         import glob
+        import tempfile
         import yt_dlp
         with tempfile.TemporaryDirectory() as d:
             opts = {"format": "bestaudio/best", "outtmpl": os.path.join(d, "audio.%(ext)s"),
@@ -110,13 +115,27 @@ class Engine:
 
     @modal.method()
     def translate(self, texts: list, target: str):
-        if target not in self.tr:
+        import json
+        if target not in ("en", "ar"):
             raise ValueError("Target must be 'en' or 'ar'.")
+        lang = "English" if target == "en" else "Arabic (natural Modern Standard Arabic)"
         out = []
-        for i in range(0, len(texts), 16):
-            batch = [t[:1500] for t in texts[i:i + 16]]
-            res = self.tr[target](batch, max_length=512)
-            out += [r["translation_text"] for r in res]
+        for i in range(0, len(texts), 25):
+            batch = [t[:1200] for t in texts[i:i + 25]]
+            res = self._groq("/chat/completions", json={
+                "model": LLM_MODEL, "temperature": 0.2, "reasoning_effort": "low",
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": "You translate transcript lines that may mix Arabic and English. Translate every line fully into "
+                     + lang + ". Keep names, numbers and meaning. Reply only with JSON: {\"lines\": [...]} containing exactly as many strings as the input, in the same order."},
+                    {"role": "user", "content": json.dumps({"lines": batch}, ensure_ascii=False)},
+                ]})
+            try:
+                lines = json.loads(res["choices"][0]["message"]["content"])["lines"]
+            except Exception:
+                lines = []
+            lines = [str(x) for x in lines][:len(batch)]
+            out += lines + batch[len(lines):]
         return out
 
 
