@@ -110,3 +110,12 @@ mark{background:#ffe58a;color:inherit;border-radius:3px}
   #lines li{break-inside:avoid;border-color:#ddd}
   #lines li.now{background:none}
 }
+
+.ucard{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:12px}
+.ucard h3{margin:0 0 10px;color:var(--ink);font-size:16px}
+.urow{margin:10px 0}
+.urow .row{justify-content:space-between;font-size:15px}
+.urow .row b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.ubar{height:8px;background:var(--bg);border-radius:4px;overflow:hidden;margin-top:6px}
+.ubar i{display:block;height:100%;background:var(--acc);border-radius:4px}
+.ubar i.hi{background:#e0a100}.ubar i.full{background:var(--red)}

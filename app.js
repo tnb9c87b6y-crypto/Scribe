@@ -228,8 +228,7 @@ async function renderLists() {
   $('recCount').textContent = recs.length + (recs.length === 1 ? ' recording' : ' recordings');
   $('allList').innerHTML = list.length ? list.map(card).join('') : '<div class="empty">Nothing here yet.</div>';
   bindCards($('allList'));
-  const now = new Date(), mins = recs.filter(r => r.status === 'done' && new Date(r.created).getMonth() === now.getMonth() && new Date(r.created).getFullYear() === now.getFullYear()).reduce((a, r) => a + (r.duration || 0), 0) / 60;
-  $('usage').textContent = Math.round(mins) + ' min transcribed this month';
+  $('usage').textContent = usageCache ? hm(usageCache.month.a) + ' transcribed this month' : 'Scribe';
 }
 
 /* ---------- transcript view ---------- */
@@ -408,6 +407,36 @@ function docx(title, lines) {
   ]);
 }
 
+/* ---------- usage ---------- */
+let usageCache = store.get('scribe-usage', null);
+const hm = s => { const m = Math.round((s || 0) / 60); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
+function urow(label, used, limit, fmtv) {
+  const pct = limit ? Math.min(100, used / limit * 100) : 0;
+  return '<div class="urow"><div class="row"><span>' + esc(label) + '</span><b>' + esc(fmtv(used)) + ' of ' + esc(fmtv(limit)) + '</b></div><div class="ubar"><i class="' + (pct >= 90 ? 'full' : pct >= 70 ? 'hi' : '') + '" style="width:' + pct.toFixed(1) + '%"></i></div></div>';
+}
+function renderUsage() {
+  const u = usageCache, b = $('uBody');
+  if (!u) { b.innerHTML = '<div class="empty">' + (server() && S.key ? 'Loading…' : 'Add your server in Settings to see usage.') + '</div>'; return; }
+  const L = u.limits, min = s => Math.round(s / 60) + ' min', n = v => Math.round(v).toLocaleString();
+  let groqNote = '';
+  const g = u.groq_audio;
+  if (g && g['x-ratelimit-remaining-audio-seconds'] && u.now - g.at < 3600) groqNote = '<p class="muted small">Groq reported ' + min(+g['x-ratelimit-remaining-audio-seconds']) + ' left at your last transcription.</p>';
+  b.innerHTML =
+    '<div class="ucard"><h3>Transcription · Groq free plan</h3>' + urow('Last hour', u.audio_hour, L.audio_hour, min) + urow('Last 24 hours', u.audio_day, L.audio_day, min) + groqNote + '</div>' +
+    '<div class="ucard"><h3>Translation · last 24 hours</h3>' + urow('Requests', u.chat_requests_day, L.chat_requests_day, n) + urow('Tokens', u.chat_tokens_day, L.chat_tokens_day, n) + '</div>' +
+    '<div class="ucard"><h3>This month</h3><div class="urow"><div class="row"><span>Audio transcribed</span><b>' + esc(hm(u.month.a)) + '</b></div></div><div class="urow"><div class="row"><span>Jobs</span><b>' + n(u.month.jobs) + '</b></div></div>' +
+      urow('Server cost (estimate)', u.month.c, L.modal_credit, v => '$' + v.toFixed(v < 0.1 ? 3 : 2)) +
+      '<p class="muted small">Modal gives $1 of free credit a month. For the exact balance, open modal.com → Settings → Usage.</p></div>' +
+    '<p class="muted small">Updated ' + new Date(u.now * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '. Groq limits: about 2 hours of audio per hour and 8 hours per day.</p>';
+}
+async function loadUsage() {
+  renderUsage();
+  if (!server() || !S.key) return;
+  try { usageCache = await api('/usage'); store.set('scribe-usage', usageCache); renderUsage(); renderLists(); }
+  catch (e) { if (!usageCache) $('uBody').innerHTML = '<div class="note err">' + esc(e.message) + '</div>'; else toast('Couldn\'t refresh: ' + e.message); }
+}
+$('uRefresh').onclick = loadUsage;
+
 /* ---------- menu & settings ---------- */
 $('menuBtn').onclick = () => sheet('menu', true);
 $('menuClose').onclick = () => sheet('menu', false);
@@ -433,11 +462,12 @@ $('sTest').onclick = async () => {
 function route() {
   const h = location.hash || '#home';
   const id = h.startsWith('#r-') ? h.slice(3) : null;
-  $('v-home').hidden = !(h === '#home' || (!id && h !== '#recordings'));
+  $('v-home').hidden = !(h === '#home' || (!id && h !== '#recordings' && h !== '#usage'));
   $('v-recordings').hidden = h !== '#recordings';
+  $('v-usage').hidden = h !== '#usage';
   $('v-rec').hidden = !id;
   document.querySelectorAll('.drawer .nav').forEach(n => n.classList.toggle('on', n.getAttribute('href') === h));
-  if (id) openRec(id); else { current = null; a.pause(); $('player').hidden = true; renderLists(); }
+  if (id) openRec(id); else { current = null; a.pause(); $('player').hidden = true; renderLists(); if (h === '#usage') loadUsage(); }
   scrollTo(0, 0);
 }
 async function refresh() { if (current) { const r = await getRec(current.id); if (r) { current = r; renderRec(); } } renderLists(); }

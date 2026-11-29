@@ -21,6 +21,32 @@ web_image = modal.Image.debian_slim(python_version="3.11").pip_install("fastapi[
 
 app = modal.App(APP_NAME)
 key_secret = modal.Secret.from_name("scribe-key")
+usage = modal.Dict.from_name("scribe-usage", create_if_missing=True)
+
+# Modal prices (per CPU core-second and per GiB-second) and this server's size, for the cost estimate.
+CPU_RATE, MEM_RATE = 0.0000131, 0.00000667
+ENGINE_CPU, ENGINE_MEM_GIB, IDLE_SECONDS = 1.0, 1.0, 15
+
+
+def log_usage(kind: str, audio_sec: float, wall: float, requests: int = 0, tokens: int = 0):
+    """Keeps an overall tally (all devices) for the app's Usage screen."""
+    import datetime
+    import random
+    import time
+    now = time.time()
+    cost = (wall + IDLE_SECONDS) * (ENGINE_CPU * CPU_RATE + ENGINE_MEM_GIB * MEM_RATE)
+    try:
+        usage.put("e:%d:%03d" % (now * 1000, random.randint(0, 999)),
+                  {"t": now, "k": kind, "a": audio_sec, "c": cost, "r": requests, "tok": tokens})
+        mk = "m:" + datetime.datetime.utcnow().strftime("%Y-%m")
+        m = usage.get(mk) or {"a": 0.0, "jobs": 0, "tr": 0, "c": 0.0}
+        m["a"] += audio_sec
+        m["c"] += cost
+        m["jobs"] += 1
+        m["tr"] += 1 if kind == "translate" else 0
+        usage.put(mk, m)
+    except Exception:
+        pass
 
 
 def clean(t: str) -> str:
@@ -29,7 +55,7 @@ def clean(t: str) -> str:
     return re.sub(r"\s{2,}", " ", t).strip()
 
 
-@app.cls(image=image, secrets=[key_secret], cpu=2.0, memory=2048, timeout=3600, scaledown_window=60)
+@app.cls(image=image, secrets=[key_secret], cpu=ENGINE_CPU, memory=1024, timeout=3600, scaledown_window=IDLE_SECONDS)
 class Engine:
     def _groq(self, path, **kw):
         import time
@@ -43,6 +69,13 @@ class Engine:
                 raise ValueError("Groq rejected the API key. Check the GROQ_API_KEY secret.")
             if not r.ok:
                 raise ValueError("Groq error " + str(r.status_code) + ": " + r.text[:300])
+            try:
+                limits = {k.lower(): v for k, v in r.headers.items() if k.lower().startswith("x-ratelimit")}
+                if limits:
+                    limits["at"] = time.time()
+                    usage.put("groq-audio" if path.startswith("/audio") else "groq-chat", limits)
+            except Exception:
+                pass
             return r.json()
         raise ValueError("Groq's free limit is busy right now (about 2 hours of audio per hour). Try again a bit later.")
 
@@ -87,11 +120,15 @@ class Engine:
     @modal.method()
     def transcribe(self, data: bytes, language: str = ""):
         import tempfile
+        import time
+        t0 = time.time()
         try:
             with tempfile.NamedTemporaryFile(suffix=".bin") as f:
                 f.write(data)
                 f.flush()
-                return self._transcribe_file(f.name, language)
+                res = self._transcribe_file(f.name, language)
+            log_usage("audio", res["duration"], time.time() - t0)
+            return res
         except ValueError:
             raise
         except Exception as e:
@@ -99,6 +136,8 @@ class Engine:
 
     @modal.method()
     def youtube(self, url: str, language: str = ""):
+        import time
+        t0 = time.time()
         import glob
         import tempfile
         import yt_dlp
@@ -116,6 +155,7 @@ class Engine:
                 raise ValueError("Couldn't get the audio from that video.")
             res = self._transcribe_file(files[0], language)
             res["title"] = info.get("title") or "YouTube video"
+            log_usage("youtube", res["duration"], time.time() - t0)
             return res
 
     @modal.method()
@@ -123,6 +163,8 @@ class Engine:
         import json
         if target not in ("en", "ar"):
             raise ValueError("Target must be 'en' or 'ar'.")
+        import time
+        t0, reqs, toks = time.time(), 0, 0
         lang = "English" if target == "en" else "Arabic (natural Modern Standard Arabic)"
         out = []
         for i in range(0, len(texts), 25):
@@ -135,12 +177,15 @@ class Engine:
                      + lang + ". Keep names, numbers and meaning. Reply only with JSON: {\"lines\": [...]} containing exactly as many strings as the input, in the same order."},
                     {"role": "user", "content": json.dumps({"lines": batch}, ensure_ascii=False)},
                 ]})
+            reqs += 1
+            toks += int((res.get("usage") or {}).get("total_tokens") or 0)
             try:
                 lines = json.loads(res["choices"][0]["message"]["content"])["lines"]
             except Exception:
                 lines = []
             lines = [str(x) for x in lines][:len(batch)]
             out += lines + batch[len(lines):]
+        log_usage("translate", 0.0, time.time() - t0, reqs, toks)
         return out
 
 
@@ -172,6 +217,37 @@ def api():
     def ping(x_scribe_key: str = Header(None)):
         check(x_scribe_key)
         return {"ok": True}
+
+    @web.get("/usage")
+    def get_usage(x_scribe_key: str = Header(None)):
+        check(x_scribe_key)
+        import datetime
+        import time
+        now = time.time()
+        hour = day = 0.0
+        chat_req = chat_tok = jobs_day = 0
+        for k, v in list(usage.items()):
+            if not str(k).startswith("e:"):
+                continue
+            age = now - float(v.get("t", 0))
+            if age > 2 * 86400:
+                usage.pop(k, None)
+                continue
+            if age <= 3600:
+                hour += v.get("a", 0)
+            if age <= 86400:
+                day += v.get("a", 0)
+                chat_req += v.get("r", 0)
+                chat_tok += v.get("tok", 0)
+                jobs_day += 1
+        month = usage.get("m:" + datetime.datetime.utcnow().strftime("%Y-%m")) or {"a": 0, "jobs": 0, "tr": 0, "c": 0}
+        return {
+            "audio_hour": hour, "audio_day": day, "jobs_day": jobs_day,
+            "chat_requests_day": chat_req, "chat_tokens_day": chat_tok,
+            "month": month, "groq_audio": usage.get("groq-audio"), "groq_chat": usage.get("groq-chat"),
+            "limits": {"audio_hour": 7200, "audio_day": 28800, "chat_requests_day": 1000, "chat_tokens_day": 200000, "modal_credit": 1.0},
+            "now": now,
+        }
 
     @web.post("/transcribe")
     def transcribe(file: UploadFile = File(...), language: str = Form(""), x_scribe_key: str = Header(None)):
