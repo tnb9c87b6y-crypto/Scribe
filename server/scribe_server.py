@@ -196,12 +196,14 @@ def api():
     @web.get("/jobs/{job_id}")
     def job(job_id: str, x_scribe_key: str = Header(None)):
         check(x_scribe_key)
-        from modal.exception import OutputExpiredError, TimeoutError as NotReady
+        import builtins
+        from modal.exception import OutputExpiredError, TimeoutError as ModalTimeout
         try:
             result = modal.FunctionCall.from_id(job_id).get(timeout=0)
         except OutputExpiredError:
             return {"status": "failed", "error": "This job expired. Please transcribe again."}
-        except NotReady:
+        except (ModalTimeout, builtins.TimeoutError):
+            # "Not finished yet": the job is still running.
             return {"status": "running"}
         except Exception as e:
             msg = str(e).strip() or repr(e)
