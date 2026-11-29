@@ -67,7 +67,8 @@ let asr = null, asrKey = '', asrCfg = null, loading = false, files = {};
 async function dispose() { if (asr) { try { await call({ type: 'dispose' }); } catch (e) {} } asr = null; asrKey = ''; asrCfg = null; }
 async function loadCfg(c, box) {
   await dispose();
-  loading = true; files = {}; setStatus();
+  loading = true; files = {}; setStatus(); keepAwake(true);
+  const t0dl = Date.now();
   const flag = () => { if (c.q === 'best') store.set('scribe-loading', 'best'); };
   if (isDownloaded(c)) flag();
   try {
@@ -76,14 +77,16 @@ async function loadCfg(c, box) {
       files[p.file] = { l: p.loaded || 0, t: p.total };
       let l = 0, t = 0, full = 0; for (const k in files) { l += files[k].l; t += files[k].t; if (k.endsWith('.onnx') && files[k].l >= files[k].t) full++; }
       if (full >= 2) flag();
-      prog(box, l / t * 100, (isDownloaded(c) ? 'Loading the model… ' : 'Downloading the model… ') + Math.round(l / 1e6) + ' of ' + Math.round(t / 1e6) + ' MB');
+      const secs = (Date.now() - t0dl) / 1000, rate = l / Math.max(secs, 0.1), left = (t - l) / Math.max(rate, 1);
+      const extra = !isDownloaded(c) && secs > 3 ? ' · ' + (rate / 1e6).toFixed(1) + ' MB/s · ' + (left < 60 ? 'under a minute left' : 'about ' + Math.round(left / 60) + ' min left') : '';
+      prog(box, l / t * 100, (isDownloaded(c) ? 'Loading the model… ' : 'Downloading… ') + Math.round(l / 1e6) + ' of ' + Math.round(t / 1e6) + ' MB' + extra + (isDownloaded(c) ? '' : '. Keep Scribe open.'));
     };
     await call({ type: 'load', cfg: { id: c.id, device: c.device, dtype: c.dtype } });
     asr = true;
     asrKey = keyOf(c); asrCfg = c;
     const d = downloaded(); d[keyOf(c)] = true; store.set('scribe-downloaded', d);
     try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
-  } finally { store.del('scribe-loading'); loading = false; setStatus(); }
+  } finally { store.del('scribe-loading'); loading = false; setStatus(); if (!recording && !busy) keepAwake(false); }
 }
 async function ensureModel(box) {
   const c = config();
@@ -112,7 +115,7 @@ async function keepAwake(on) {
   try { if (on && 'wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => wake = null); }
         if (!on && wake) { await wake.release(); wake = null; } } catch (e) {}
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (recording || busy)) keepAwake(true); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && (recording || busy || loading)) keepAwake(true); });
 $('recBtn').onclick = () => recording ? stopRec() : startRec();
 async function startRec() {
   note($('note'), '');
