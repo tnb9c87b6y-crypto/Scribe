@@ -87,10 +87,15 @@ class Engine:
     @modal.method()
     def transcribe(self, data: bytes, language: str = ""):
         import tempfile
-        with tempfile.NamedTemporaryFile(suffix=".bin") as f:
-            f.write(data)
-            f.flush()
-            return self._transcribe_file(f.name, language)
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".bin") as f:
+                f.write(data)
+                f.flush()
+                return self._transcribe_file(f.name, language)
+        except ValueError:
+            raise
+        except Exception as e:
+            raise ValueError("Server problem: " + type(e).__name__ + ": " + (str(e).strip() or repr(e))[:400])
 
     @modal.method()
     def youtube(self, url: str, language: str = ""):
@@ -199,7 +204,8 @@ def api():
         except NotReady:
             return {"status": "running"}
         except Exception as e:
-            return {"status": "failed", "error": str(e)[:400]}
+            msg = str(e).strip() or repr(e)
+            return {"status": "failed", "error": (type(e).__name__ + ": " + msg)[:600]}
         return {"status": "done", "result": result}
 
     return web

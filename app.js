@@ -125,7 +125,7 @@ async function poll() {
               if (r.source === 'youtube' && j.result.title) ch.name = j.result.title;
               await patch(r.id, ch); refresh();
               if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification('Scribe', { body: (ch.name || r.name) + ' is ready.' });
-            } else if (j.status === 'failed') { await patch(r.id, { status: 'failed', error: j.error, job: '' }); refresh(); }
+            } else if (j.status === 'failed') { await patch(r.id, { status: 'failed', error: j.error || ('The server returned no details (job ' + r.job + ').'), job: '' }); refresh(); }
           } catch (e) { /* network hiccup: try again next round */ }
         }
         if (r.trJob && r.trJob.job) {
