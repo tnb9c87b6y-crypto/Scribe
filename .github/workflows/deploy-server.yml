@@ -27,8 +27,10 @@ jobs:
       - name: Save the app password in Modal
         run: modal secret create scribe-key SCRIBE_KEY="$SCRIBE_KEY" --force
       - name: Deploy
+        run: modal deploy server/scribe_server.py
+      - name: Show the server address
         run: |
-          modal deploy server/scribe_server.py | tee deploy.log
-          URL=$(grep -o 'https://[a-zA-Z0-9.-]*scribe-api[a-zA-Z0-9.-]*\.modal\.run' deploy.log | head -1)
+          URL=$(python -c "import modal; print(modal.Function.from_name('scribe', 'api').get_web_url())")
+          echo "Server address: $URL"
           echo "## Your Scribe server is live" >> $GITHUB_STEP_SUMMARY
-          echo "Server address for Scribe settings: **$URL**" >> $GITHUB_STEP_SUMMARY
+          echo "Server address for Scribe settings: $URL" >> $GITHUB_STEP_SUMMARY
