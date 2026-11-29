@@ -1,0 +1,34 @@
+name: Deploy server
+
+on:
+  push:
+    branches: [main]
+    paths: ['server/**', '.github/workflows/deploy-server.yml']
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      SCRIBE_KEY: ${{ secrets.SCRIBE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check the secrets are set
+        run: |
+          for v in MODAL_TOKEN_ID MODAL_TOKEN_SECRET SCRIBE_KEY; do
+            if [ -z "${!v}" ]; then echo "::error::Add $v under Settings > Secrets and variables > Actions"; exit 1; fi
+          done
+      - run: pip install modal==1.6.4
+      - name: Save the app password in Modal
+        run: modal secret create scribe-key SCRIBE_KEY="$SCRIBE_KEY" --force
+      - name: Deploy
+        run: |
+          modal deploy server/scribe_server.py | tee deploy.log
+          URL=$(grep -o 'https://[a-zA-Z0-9.-]*scribe-api[a-zA-Z0-9.-]*\.modal\.run' deploy.log | head -1)
+          echo "## Your Scribe server is live" >> $GITHUB_STEP_SUMMARY
+          echo "Server address for Scribe settings: **$URL**" >> $GITHUB_STEP_SUMMARY

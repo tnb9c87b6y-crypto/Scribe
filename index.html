@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#1d5fd6">
+<meta name="theme-color" content="#f6f4f0">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Scribe">
@@ -16,101 +16,172 @@
 </head>
 <body>
 <header class="top">
-  <h1>Scribe</h1>
-  <span id="status" class="chip">Starting…</span>
-  <button id="gear" class="icon" aria-label="Settings">
-    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-  </button>
+  <button class="icon" id="menuBtn" aria-label="Menu"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <a class="brand" href="#home"><span class="logo"><i></i><i></i><i></i><i></i></span><span>Scribe</span></a>
+  <button class="plus" id="newBtn" aria-label="New transcription"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
 </header>
 
 <main>
-  <div id="note" class="note" hidden></div>
+  <div id="banner" class="note" hidden></div>
 
-  <section class="card" id="setup" hidden>
-    <h2>Download the speech model</h2>
-    <p class="muted" id="setupText"></p>
-    <button id="dlModel" class="primary">Download</button>
-    <div class="progress" id="setupProg" hidden><div class="bar"><i></i></div><p class="muted small"></p></div>
-  </section>
+  <!-- HOME -->
+  <section id="v-home" class="view">
+    <p class="muted" id="today"></p>
+    <h1 class="serif" id="greet">Good evening</h1>
 
-  <section class="card">
-    <div class="seg" id="srcSeg" hidden>
-      <label><input type="radio" name="src" value="mic" checked>In the room</label>
-      <label><input type="radio" name="src" value="both">Online meeting</label>
-    </div>
-    <div class="recrow">
-      <button id="recBtn" class="rec" aria-label="Start recording"><span></span></button>
-      <div class="recinfo">
-        <div id="timer">00:00</div>
-        <div class="meter"><i id="lvl"></i></div>
-        <p class="muted small" id="recHint">Tap to record. Keep the screen on while recording.</p>
+    <div class="card">
+      <div class="seg" id="modeSeg">
+        <button data-mode="record">Record live</button>
+        <button data-mode="upload" class="on">Upload</button>
+        <button data-mode="youtube">YouTube</button>
+      </div>
+
+      <div class="mode" id="m-upload">
+        <button class="primary big" id="pickBtn">Choose a file</button>
+        <input type="file" id="file" class="vh" accept="audio/*,video/*,.m4a,.mp3,.wav,.webm,.ogg,.opus,.aac,.mp4,.mov,.amr,.3gp">
+        <p class="muted small">Audio or video from your phone or computer.</p>
+      </div>
+
+      <div class="mode" id="m-record" hidden>
+        <div class="seg sm" id="srcSeg" hidden>
+          <button data-src="mic" class="on">In the room</button>
+          <button data-src="both">Online meeting</button>
+        </div>
+        <div class="recrow">
+          <button id="recBtn" class="rec" aria-label="Start recording"><span></span></button>
+          <div>
+            <div id="timer">00:00</div>
+            <div class="meter"><i id="lvl"></i></div>
+          </div>
+        </div>
+        <p class="muted small" id="recHint">Tap to record. Keep Scribe open while recording.</p>
+      </div>
+
+      <div class="mode" id="m-youtube" hidden>
+        <input type="url" id="ytUrl" placeholder="Paste a YouTube link" autocomplete="off">
+        <button class="primary big" id="ytBtn">Transcribe video</button>
+        <p class="muted small">Some videos can't be downloaded by the server. If one fails, try another.</p>
+      </div>
+
+      <div class="row between foot">
+        <label class="inline">Language
+          <select id="lang">
+            <option value="">Auto (Arabic, English or mixed)</option>
+            <option value="arabic">Arabic</option>
+            <option value="english">English</option>
+          </select>
+        </label>
+        <button class="link" id="setBtn">Settings</button>
       </div>
     </div>
-    <button id="pickBtn" class="wide">Open audio file</button>
-    <input type="file" id="file" class="vh" accept="audio/*,video/*,.m4a,.mp3,.wav,.webm,.ogg,.opus,.aac,.mp4,.mov,.amr,.3gp">
-    <div id="after" hidden>
-      <p class="muted small" id="loadedName"></p>
-      <div class="row"><audio id="player" controls></audio><button id="saveBtn">Save</button></div>
+
+    <div class="row between head2">
+      <h2 class="serif">Recent recordings</h2>
+      <a href="#recordings" class="link" id="viewAll"></a>
     </div>
+    <div id="recentList"></div>
   </section>
 
-  <section class="card">
-    <div class="row">
-      <label class="field">Language
-        <select id="lang">
-          <option value="">Auto</option>
-          <option value="arabic">Arabic</option>
-          <option value="english">English</option>
-        </select>
-      </label>
-      <button id="trBtn" class="primary" disabled>Transcribe</button>
-      <button id="stopTr" hidden>Stop</button>
+  <!-- RECORDINGS -->
+  <section id="v-recordings" class="view" hidden>
+    <h1 class="serif">Recordings</h1>
+    <p class="muted" id="recCount"></p>
+    <input type="search" id="search" placeholder="Search">
+    <div class="chips" id="chips">
+      <button data-f="all" class="on">All</button>
+      <button data-f="transcribing">Transcribing</button>
+      <button data-f="done">Done</button>
+      <button data-f="failed">Failed</button>
     </div>
-    <div class="progress" id="trProg" hidden><div class="bar"><i></i></div><p class="muted small"></p></div>
-    <div id="trMsg" class="note" hidden></div>
+    <div id="allList"></div>
   </section>
 
-  <section class="card" id="out" hidden>
-    <div class="row between">
-      <h2 id="outTitle">Transcript</h2>
-      <div class="row tight"><button id="copyBtn">Copy</button><button id="shareBtn" hidden>Share</button><button id="dlBtn">Download</button></div>
+  <!-- TRANSCRIPT -->
+  <section id="v-rec" class="view" hidden>
+    <div class="row between nowrap">
+      <h2 id="rTitle" class="rtitle" dir="auto"></h2>
+      <button id="actBtn">··· Actions</button>
     </div>
-    <p class="muted small">Tap a time to play from there. Tap text to correct it.</p>
+    <p class="muted small" id="rMeta"></p>
+    <div class="tabs" id="tabs">
+      <button data-t="orig" class="on">Transcript</button>
+      <button data-t="tr">Translation</button>
+    </div>
+    <div id="findBar" class="row nowrap" hidden><input type="search" id="find" placeholder="Search in transcript"><button id="findClose">Close</button></div>
+    <div id="rState"></div>
+    <div id="trBar" class="row" hidden>
+      <div class="seg sm" id="trSeg"><button data-l="en" class="on">To English</button><button data-l="ar">To Arabic</button></div>
+      <button class="primary" id="trGo">Translate</button>
+    </div>
     <ol id="lines"></ol>
-  </section>
-
-  <section class="card" id="recentCard" hidden>
-    <h2>Recent</h2>
-    <ul id="recent"></ul>
   </section>
 </main>
 
-<div id="sheet" class="sheet" hidden>
-  <div class="panel" role="dialog" aria-label="Settings">
-    <div class="row between"><h2>Settings</h2><button id="closeSheet">Done</button></div>
-    <h3>Quality</h3>
-    <label class="opt"><input type="radio" name="q" value="best"><span><b>Best</b><br><span class="muted small" id="bestDesc"></span></span></label>
-    <label class="opt"><input type="radio" name="q" value="balanced"><span><b>Balanced</b><br><span class="muted small" id="balDesc"></span></span></label>
-    <div id="gpuWrap">
-      <h3>Speed</h3>
-      <label class="opt"><input type="checkbox" id="gpu"><span><b>Use the graphics chip</b><br><span class="muted small">Much faster. If it ever gives gibberish, Scribe switches to the safe mode on its own.</span></span></label>
+<div class="player" id="player" hidden>
+  <button class="icon" id="back10" aria-label="Back 10 seconds"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+  <button class="play" id="playBtn" aria-label="Play"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path id="playIcon" d="M8 5v14l11-7z"/></svg></button>
+  <button class="icon" id="fwd10" aria-label="Forward 10 seconds"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
+  <span id="ptime">00:00 / 00:00</span>
+  <button id="speed">1×</button>
+  <audio id="audio" preload="metadata"></audio>
+</div>
+
+<!-- MENU -->
+<div class="scrim" id="menu" hidden>
+  <nav class="drawer">
+    <div class="row between nowrap"><a class="brand" href="#home"><span class="logo"><i></i><i></i><i></i><i></i></span><span>Scribe</span></a><button class="icon" id="menuClose" aria-label="Close">✕</button></div>
+    <button class="primary big" id="menuNew">+ New transcription</button>
+    <a href="#home" class="nav">Dashboard</a>
+    <a href="#recordings" class="nav">Recordings</a>
+    <button class="nav" id="menuSet">Settings</button>
+    <div class="grow"></div>
+    <div class="usage" id="usage"></div>
+    <div class="row between nowrap"><span class="muted">Theme</span>
+      <div class="seg sm" id="themeSeg"><button data-th="light">Light</button><button data-th="dark">Dark</button><button data-th="system">Auto</button></div></div>
+  </nav>
+</div>
+
+<!-- SHEETS -->
+<div class="scrim bottom" id="actions" hidden>
+  <div class="sheet">
+    <div class="row between nowrap"><h2>Actions</h2><button class="icon" data-close aria-label="Close">✕</button></div>
+    <div class="grid2">
+      <button data-a="search">Search</button>
+      <button data-a="copy">Copy text</button>
+      <button data-a="edit">Edit</button>
+      <button data-a="translate">Translate</button>
+      <button data-a="chatgpt" class="span2">Summarize in ChatGPT</button>
+      <button data-a="rename">Rename</button>
+      <button data-a="retry">Re-transcribe</button>
+      <button data-a="delete" class="danger span2">Delete</button>
     </div>
-    <h3>Storage</h3>
-    <p class="muted small" id="storage">Checking…</p>
-    <button id="delModels">Delete downloaded models</button>
-    <p class="muted small">Your recordings and transcripts never leave this device.</p>
+    <h3>Export transcript</h3>
+    <div class="grid2">
+      <button data-x="txt">TXT</button>
+      <button data-x="docx">Word</button>
+      <button data-x="pdf">PDF</button>
+      <button data-x="srt">SRT</button>
+      <button data-x="vtt">VTT</button>
+      <button data-x="audio">Audio</button>
+    </div>
   </div>
 </div>
 
-<script type="module" src="app.js"></script>
-<script>
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').then(() => {
-    if (!window.crossOriginIsolated && navigator.serviceWorker.controller === null && !sessionStorage.getItem('coi')) {
-      navigator.serviceWorker.ready.then(() => { sessionStorage.setItem('coi', '1'); location.reload(); });
-    }
-  }).catch(() => {});
-}
-</script>
+<div class="scrim bottom" id="settings" hidden>
+  <div class="sheet">
+    <div class="row between nowrap"><h2>Settings</h2><button class="icon" data-close aria-label="Close">✕</button></div>
+    <label class="field">Your name<input id="sName" autocomplete="off"></label>
+    <label class="field">Server address<input id="sServer" type="url" placeholder="https://…modal.run" autocomplete="off"></label>
+    <label class="field">Password<input id="sKey" type="password" autocomplete="off"></label>
+    <div class="row"><button class="primary" id="sSave">Save</button><button id="sTest">Test connection</button></div>
+    <p class="muted small" id="sMsg"></p>
+    <p class="muted small">Audio is sent only to your own server, transcribed, and not kept there. Recordings and transcripts are stored on this device.</p>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="app.js"></script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>

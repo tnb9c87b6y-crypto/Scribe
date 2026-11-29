@@ -1,12 +1,12 @@
 {
   "name": "Scribe",
   "short_name": "Scribe",
-  "description": "Private transcription for mixed Arabic and English, on your device.",
+  "description": "Your private transcription app for Arabic, English and mixed speech.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f5f6f8",
-  "theme_color": "#1d5fd6",
+  "background_color": "#f6f4f0",
+  "theme_color": "#f6f4f0",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
