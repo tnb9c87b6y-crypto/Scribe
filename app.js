@@ -45,6 +45,8 @@ function safer(c) {
   if (devOf(c, 'encoder_model') === 'webgpu') return { ...c, device: 'wasm' };
   return null;
 }
+const SUF = { fp32: '', fp16: '_fp16', q8: '_quantized', int8: '_int8', uint8: '_uint8', q4: '_q4', q4f16: '_q4f16', bnb4: '_bnb4' };
+const onnxFiles = c => ['encoder_model', 'decoder_model_merged'].map(p => 'onnx/' + p + SUF[typeof c.dtype === 'string' ? c.dtype : c.dtype[p]] + '.onnx');
 const downloaded = () => store.get('scribe-downloaded', {});
 const isDownloaded = c => !!downloaded()[keyOf(c)];
 
@@ -68,19 +70,24 @@ async function dispose() { if (asr) { try { await call({ type: 'dispose' }); } c
 async function loadCfg(c, box) {
   await dispose();
   loading = true; files = {}; setStatus(); keepAwake(true);
-  const t0dl = Date.now();
+  let t0dl = Date.now();
   const flag = () => { if (c.q === 'best') store.set('scribe-loading', 'best'); };
-  if (isDownloaded(c)) flag();
   try {
     onDl = p => {
       if (p.status !== 'progress' || !p.file || !p.total) return;
       files[p.file] = { l: p.loaded || 0, t: p.total };
-      let l = 0, t = 0, full = 0; for (const k in files) { l += files[k].l; t += files[k].t; if (k.endsWith('.onnx') && files[k].l >= files[k].t) full++; }
-      if (full >= 2) flag();
+      let l = 0, t = 0; for (const k in files) { l += files[k].l; t += files[k].t; }
       const secs = (Date.now() - t0dl) / 1000, rate = l / Math.max(secs, 0.1), left = (t - l) / Math.max(rate, 1);
       const extra = !isDownloaded(c) && secs > 3 ? ' · ' + (rate / 1e6).toFixed(1) + ' MB/s · ' + (left < 60 ? 'under a minute left' : 'about ' + Math.round(left / 60) + ' min left') : '';
       prog(box, l / t * 100, (isDownloaded(c) ? 'Loading the model… ' : 'Downloading… ') + Math.round(l / 1e6) + ' of ' + Math.round(t / 1e6) + ' MB' + extra + (isDownloaded(c) ? '' : '. Keep Scribe open.'));
     };
+    if (!isDownloaded(c)) {
+      await call({ type: 'prefetch', id: c.id, files: onnxFiles(c) });
+      const d = downloaded(); d[keyOf(c)] = true; store.set('scribe-downloaded', d);
+      files = {}; t0dl = Date.now();
+      prog(box, 0, 'Download complete. Loading the model…');
+    }
+    flag();
     await call({ type: 'load', cfg: { id: c.id, device: c.device, dtype: c.dtype } });
     asr = true;
     asrKey = keyOf(c); asrCfg = c;
