@@ -57,10 +57,24 @@ async function api(path, opts = {}) {
   const r = await fetch(server() + path, { ...opts, headers: { ...(opts.headers || {}), 'x-scribe-key': S.key } });
   let body = null; try { body = await r.json(); } catch (e) {}
   if (r.status === 401) throw new Error('Wrong password. Check it in Settings.');
-  if (!r.ok) throw new Error((body && body.detail) || ('Server error ' + r.status));
+  if (!r.ok) throw new Error(detailOf(body) || ('Server error ' + r.status));
   return body;
 }
-function upload(blob, name, language, onProgress) {
+function detailOf(b) {
+  const d = b && b.detail;
+  if (!d) return '';
+  if (typeof d === 'string') return d;
+  if (Array.isArray(d)) return 'The server didn\'t accept the request: ' + d.map(x => (x && (x.msg || JSON.stringify(x))) || '').join('; ');
+  try { return JSON.stringify(d); } catch (e) { return String(d); }
+}
+const extOf = t => /mp4|m4a|aac/.test(t) ? '.m4a' : /mpeg|mp3/.test(t) ? '.mp3' : /wav/.test(t) ? '.wav' : /ogg|opus/.test(t) ? '.ogg' : /webm/.test(t) ? '.webm' : '';
+async function upload(stored, name, language, onProgress) {
+  // Rebuild the file from its bytes: iPhone sometimes can't re-send files kept in the app's storage.
+  const type = stored.type || 'audio/mp4';
+  const blob = new Blob([await stored.arrayBuffer()], { type });
+  let fname = String(name || 'audio').replace(/[\\/:*?"<>|]+/g, '').trim() || 'audio';
+  if (!/\.[a-z0-9]{2,4}$/i.test(fname)) fname += extOf(type) || '.m4a';
+  if (!blob.size) throw new Error('The saved audio for this recording is empty, so it can\'t be sent again.');
   return new Promise((res, rej) => {
     const x = new XMLHttpRequest();
     x.open('POST', server() + '/transcribe');
@@ -70,10 +84,10 @@ function upload(blob, name, language, onProgress) {
       let b = null; try { b = JSON.parse(x.responseText); } catch (e) {}
       if (x.status === 401) rej(new Error('Wrong password. Check it in Settings.'));
       else if (x.status >= 200 && x.status < 300 && b && b.job) res(b.job);
-      else rej(new Error((b && b.detail) || ('Upload failed (' + x.status + ')')));
+      else rej(new Error(detailOf(b) || ('Upload failed (' + x.status + ')')));
     };
     x.onerror = () => rej(new Error('Couldn\'t reach your server. Check the connection and the address in Settings.'));
-    const fd = new FormData(); fd.append('file', blob, name || 'audio'); fd.append('language', language || '');
+    const fd = new FormData(); fd.append('file', blob, fname); fd.append('language', language || '');
     x.send(fd);
   });
 }
@@ -88,7 +102,7 @@ async function startJob(rec) {
     else job = await upload(rec.audio, rec.fileName, rec.language, p => { progressOf[rec.id] = p; if (current && current.id === rec.id) renderState(); });
     delete progressOf[rec.id];
     await patch(rec.id, { status: 'transcribing', job, started: Date.now() });
-  } catch (e) { await patch(rec.id, { status: 'failed', error: e.message }); }
+  } catch (e) { await patch(rec.id, { status: 'failed', error: (e && e.message) || String(e) }); }
   refresh(); poll();
 }
 async function newFromBlob(blob, name, source) {
