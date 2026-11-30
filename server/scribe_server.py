@@ -13,8 +13,6 @@ APP_NAME = "scribe"
 GROQ = "https://api.groq.com/openai/v1"
 ASR_MODEL = "whisper-large-v3"
 LLM_MODEL = "openai/gpt-oss-120b"
-# A short mixed sample nudges Whisper to keep English words in English inside Arabic speech.
-MIXED_HINT = "هلق رح نحكي عن الـ KYC review و الـ source of funds، okay؟"
 
 image = modal.Image.debian_slim(python_version="3.11").apt_install("ffmpeg").pip_install("requests==2.32.3", "yt-dlp")
 web_image = modal.Image.debian_slim(python_version="3.11").pip_install("fastapi[standard]==0.115.5", "python-multipart==0.0.17")
@@ -53,6 +51,22 @@ def clean(t: str) -> str:
     """Removes the endless repeats Whisper sometimes produces."""
     t = re.sub(r"(.{1,20}?)\1{3,}", r"\1", t, flags=re.S)
     return re.sub(r"\s{2,}", " ", t).strip()
+
+
+def paragraphs(segs):
+    """Joins Whisper's short pieces into readable sentences and paragraphs, keeping start times."""
+    out = []
+    for s in segs:
+        if out:
+            p = out[-1]
+            gap = s["start"] - (p["end"] or p["start"])
+            ends = p["text"].rstrip().endswith((".", "?", "!", "؟", "。"))
+            if gap < 2.0 and len(p["text"]) < 320 and not (ends and len(p["text"]) >= 140):
+                p["text"] = (p["text"] + " " + s["text"]).strip()
+                p["end"] = s["end"]
+                continue
+        out.append(dict(s))
+    return out
 
 
 @app.cls(image=image, secrets=[key_secret], cpu=ENGINE_CPU, memory=1024, timeout=3600, scaledown_window=IDLE_SECONDS)
@@ -106,16 +120,14 @@ class Engine:
                     form["language"] = "ar"
                 elif language == "english":
                     form["language"] = "en"
-                if language != "english":
-                    form["prompt"] = MIXED_HINT
                 with open(p, "rb") as f:
                     res = self._groq("/audio/transcriptions", files={"file": ("audio.ogg", f, "audio/ogg")}, data=form)
                 for s in res.get("segments") or [{"start": 0, "end": dur, "text": res.get("text", "")}]:
                     text = clean(s.get("text") or "")
-                    if text and text.strip(" .،") != MIXED_HINT.strip(" .،"):
+                    if text:
                         segs.append({"start": off + float(s.get("start") or 0), "end": off + float(s.get("end") or 0), "text": text})
                 off += dur
-            return {"duration": off, "segments": segs}
+            return {"duration": off, "segments": paragraphs(segs)}
 
     @modal.method()
     def transcribe(self, data: bytes, language: str = ""):
