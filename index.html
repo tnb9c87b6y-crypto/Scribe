@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <title>Scribe</title>
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <header class="top">
@@ -66,9 +66,9 @@
       <div class="row between foot">
         <label class="inline">Language
           <select id="lang">
-            <option value="">Auto (Arabic, English or mixed)</option>
-            <option value="arabic">Arabic</option>
-            <option value="english">English</option>
+            <option value="">Arabic or mixed (best)</option>
+            <option value="arabic">Arabic only</option>
+            <option value="english">English only</option>
           </select>
         </label>
         <button class="link" id="setBtn">Settings</button>
@@ -189,7 +189,7 @@
 
 <div class="toast" id="toast" hidden></div>
 
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});</script>
 </body>
 </html>

@@ -12,6 +12,10 @@ import modal
 APP_NAME = "scribe"
 GROQ = "https://api.groq.com/openai/v1"
 ASR_MODEL = "whisper-large-v3"
+COHERE = "https://api.cohere.com/v2/audio/transcriptions"
+COHERE_MODEL = "cohere-transcribe-arabic-07-2026"
+# Cohere returns plain text, so audio is sent in pieces cut at natural pauses (min/max seconds per piece).
+PIECE_MIN, PIECE_MAX = 60.0, 120.0
 LLM_MODEL = "openai/gpt-oss-120b"
 
 image = modal.Image.debian_slim(python_version="3.11").apt_install("ffmpeg").pip_install("requests==2.32.3", "yt-dlp")
@@ -26,7 +30,11 @@ CPU_RATE, MEM_RATE = 0.0000131, 0.00000667
 ENGINE_CPU, ENGINE_MEM_GIB, IDLE_SECONDS = 1.0, 1.0, 15
 
 
-def log_usage(kind: str, audio_sec: float, wall: float, requests: int = 0, tokens: int = 0):
+class CohereUnavailable(Exception):
+    pass
+
+
+def log_usage(kind: str, audio_sec: float, wall: float, requests: int = 0, tokens: int = 0, cohere: int = 0, groq_audio=None):
     """Keeps an overall tally (all devices) for the app's Usage screen."""
     import datetime
     import random
@@ -35,9 +43,11 @@ def log_usage(kind: str, audio_sec: float, wall: float, requests: int = 0, token
     cost = (wall + IDLE_SECONDS) * (ENGINE_CPU * CPU_RATE + ENGINE_MEM_GIB * MEM_RATE)
     try:
         usage.put("e:%d:%03d" % (now * 1000, random.randint(0, 999)),
-                  {"t": now, "k": kind, "a": audio_sec, "c": cost, "r": requests, "tok": tokens})
+                  {"t": now, "k": kind, "a": audio_sec, "ga": audio_sec if groq_audio is None else groq_audio,
+                   "c": cost, "r": requests, "tok": tokens, "co": cohere})
         mk = "m:" + datetime.datetime.utcnow().strftime("%Y-%m")
         m = usage.get(mk) or {"a": 0.0, "jobs": 0, "tr": 0, "c": 0.0}
+        m["co"] = m.get("co", 0) + cohere
         m["a"] += audio_sec
         m["c"] += cost
         m["jobs"] += 1
@@ -98,6 +108,93 @@ class Engine:
         return subprocess.run(cmd, capture_output=True, check=True, text=True).stdout
 
     def _transcribe_file(self, path: str, language: str):
+        """Cohere Transcribe Arabic for Arabic and mixed speech; Whisper (Groq) for English or as a fallback."""
+        self._cohere_calls = 0
+        if language != "english" and os.environ.get("COHERE_API_KEY"):
+            try:
+                return self._cohere_file(path)
+            except CohereUnavailable as e:
+                res = self._whisper_file(path, language)
+                res["note"] = str(e) + " This one was transcribed with Whisper instead."
+                return res
+        return self._whisper_file(path, language)
+
+    def _cohere(self, piece: str) -> str:
+        import time
+        import requests
+        calls = [t for t in getattr(self, "_recent", []) if time.time() - t < 60]
+        if len(calls) >= 5:  # free key: 5 requests a minute
+            time.sleep(max(0.0, 60.5 - (time.time() - calls[0])))
+        for attempt in range(5):
+            with open(piece, "rb") as f:
+                try:
+                    r = requests.post(COHERE, headers={"Authorization": "Bearer " + os.environ["COHERE_API_KEY"]}, timeout=300,
+                                      files={"file": ("audio.ogg", f, "audio/ogg")},
+                                      data={"model": COHERE_MODEL, "language": "ar", "temperature": "0"})
+                except requests.RequestException:
+                    time.sleep(5)
+                    continue
+            self._recent = [t for t in calls if time.time() - t < 60] + [time.time()]
+            calls = self._recent
+            if r.status_code in (401, 403, 498):
+                raise CohereUnavailable("Cohere rejected the API key.")
+            if r.status_code == 429:
+                if attempt >= 3:
+                    raise CohereUnavailable("Cohere's free monthly limit seems to be used up.")
+                time.sleep(20)
+                continue
+            if r.status_code >= 500:
+                time.sleep(5)
+                continue
+            if not r.ok:
+                raise CohereUnavailable("Cohere couldn't process this audio (" + str(r.status_code) + ").")
+            self._cohere_calls += 1
+            return (r.json() or {}).get("text") or ""
+        raise CohereUnavailable("Cohere isn't responding right now.")
+
+    def _cohere_file(self, path: str):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            wav = os.path.join(d, "all.wav")
+            try:
+                self._run(["ffmpeg", "-nostdin", "-i", path, "-vn", "-ac", "1", "-ar", "16000", wav])
+            except Exception:
+                raise ValueError("Couldn't read that file. Try an audio or video file such as m4a, mp3, wav or mp4.")
+            total = float(self._run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", wav]).strip() or 0)
+            if total < 0.3:
+                raise ValueError("The recording is empty.")
+            log = subprocess.run(["ffmpeg", "-nostdin", "-i", wav, "-af", "silencedetect=noise=-35dB:d=0.35", "-f", "null", "-"],
+                                 capture_output=True, text=True).stderr
+            starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", log)]
+            ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
+            pauses = [(a + b) / 2 for a, b in zip(starts, ends)]
+            cuts, s = [0.0], 0.0
+            while total - s > PIECE_MAX:
+                options = [m for m in pauses if s + PIECE_MIN < m <= s + PIECE_MAX]
+                s = max(options) if options else s + PIECE_MAX
+                cuts.append(s)
+            cuts.append(total)
+            segs = []
+            piece = os.path.join(d, "piece.ogg")
+            for a, b in zip(cuts, cuts[1:]):
+                if b - a < 0.3:
+                    continue
+                self._run(["ffmpeg", "-nostdin", "-y", "-ss", "%.3f" % a, "-t", "%.3f" % (b - a), "-i", wav,
+                           "-c:a", "libopus", "-b:a", "32k", piece])
+                text = clean(self._cohere(piece))
+                if not text:
+                    continue
+                # Sentence times are estimated from their position inside the piece.
+                parts = [x.strip() for x in re.split(r"(?<=[.!?؟。])\s+", text) if x.strip()]
+                size, pos = sum(len(x) for x in parts) or 1, 0
+                for x in parts:
+                    st = a + (b - a) * pos / size
+                    pos += len(x)
+                    segs.append({"start": st, "end": a + (b - a) * pos / size, "text": x})
+            return {"duration": total, "segments": paragraphs(segs), "engine": "cohere"}
+
+    def _whisper_file(self, path: str, language: str):
         import glob
         import tempfile
         with tempfile.TemporaryDirectory() as d:
@@ -139,7 +236,8 @@ class Engine:
                 f.write(data)
                 f.flush()
                 res = self._transcribe_file(f.name, language)
-            log_usage("audio", res["duration"], time.time() - t0)
+            log_usage("audio", res["duration"], time.time() - t0, cohere=getattr(self, "_cohere_calls", 0),
+                      groq_audio=0.0 if res.get("engine") == "cohere" else res["duration"])
             return res
         except ValueError:
             raise
@@ -167,7 +265,8 @@ class Engine:
                 raise ValueError("Couldn't get the audio from that video.")
             res = self._transcribe_file(files[0], language)
             res["title"] = info.get("title") or "YouTube video"
-            log_usage("youtube", res["duration"], time.time() - t0)
+            log_usage("youtube", res["duration"], time.time() - t0, cohere=getattr(self, "_cohere_calls", 0),
+                      groq_audio=0.0 if res.get("engine") == "cohere" else res["duration"])
             return res
 
     @modal.method()
@@ -246,9 +345,9 @@ def api():
                 usage.pop(k, None)
                 continue
             if age <= 3600:
-                hour += v.get("a", 0)
+                hour += v.get("ga", v.get("a", 0))
             if age <= 86400:
-                day += v.get("a", 0)
+                day += v.get("ga", v.get("a", 0))
                 chat_req += v.get("r", 0)
                 chat_tok += v.get("tok", 0)
                 jobs_day += 1
@@ -257,7 +356,8 @@ def api():
             "audio_hour": hour, "audio_day": day, "jobs_day": jobs_day,
             "chat_requests_day": chat_req, "chat_tokens_day": chat_tok,
             "month": month, "groq_audio": usage.get("groq-audio"), "groq_chat": usage.get("groq-chat"),
-            "limits": {"audio_hour": 7200, "audio_day": 28800, "chat_requests_day": 1000, "chat_tokens_day": 200000, "modal_credit": 1.0},
+            "limits": {"audio_hour": 7200, "audio_day": 28800, "chat_requests_day": 1000, "chat_tokens_day": 200000, "modal_credit": 1.0, "cohere_month": 1000},
+            "cohere": bool(os.environ.get("COHERE_API_KEY")),
             "now": now,
         }
 

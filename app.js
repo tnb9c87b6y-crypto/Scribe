@@ -135,7 +135,7 @@ async function poll() {
           try {
             const j = await api('/jobs/' + r.job);
             if (j.status === 'done') {
-              const ch = { status: 'done', segments: j.result.segments, duration: j.result.duration, job: '', tr: {} };
+              const ch = { status: 'done', segments: j.result.segments, duration: j.result.duration, job: '', tr: {}, engine: j.result.engine || 'whisper', note: j.result.note || '' };
               if (r.source === 'youtube' && j.result.title) ch.name = j.result.title;
               await patch(r.id, ch); refresh();
               if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification('Scribe', { body: (ch.name || r.name) + ' is ready.' });
@@ -216,7 +216,7 @@ document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => {
   ['upload', 'record', 'youtube'].forEach(m => $('m-' + m).hidden = m !== b.dataset.mode);
 });
 $('lang').value = S.lang; $('lang').onchange = () => { S.lang = $('lang').value; saveS(); };
-const langName = l => l === 'arabic' ? 'Arabic' : l === 'english' ? 'English' : 'Auto';
+const langName = l => l === 'arabic' ? 'Arabic' : l === 'english' ? 'English' : 'Mixed';
 const statusOf = r => r.status === 'done' ? '' : r.status === 'failed' ? '<span class="badge bad">FAILED</span>' : '<span class="badge run">' + (r.status === 'uploading' ? 'UPLOADING' : 'TRANSCRIBING') + '</span>';
 function card(r) {
   const d = new Date(r.created);
@@ -266,7 +266,7 @@ function renderRec() {
   const r = current;
   $('rTitle').textContent = r.name;
   const d = new Date(r.created);
-  $('rMeta').textContent = d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + (r.duration ? ' · ' + fmt(r.duration) : '') + ' · ' + langName(r.language);
+  $('rMeta').textContent = d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + (r.duration ? ' · ' + fmt(r.duration) : '') + ' · ' + langName(r.language) + (r.status === 'done' && r.engine ? ' · ' + (r.engine === 'cohere' ? 'Cohere' : 'Whisper') : '');
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
   renderState(); renderLines();
 }
@@ -277,6 +277,7 @@ function renderState() {
   else if (r.status === 'transcribing') { const m = Math.floor((Date.now() - (r.started || Date.now())) / 60000); h = '<div class="state"><div class="spin"></div>Transcribing on your server' + (m >= 1 ? ' · ' + m + ' min' : '') + '<br><span class="small">The first job after a break takes about a minute longer to start. You can leave this screen.</span></div>'; }
   else if (r.status === 'failed') h = '<div class="note err">' + esc(r.error || 'Something went wrong.') + '</div><div class="row"><button class="primary" id="retryBtn">Try again</button></div>';
   else if (tab === 'tr' && r.trJob) h = '<div class="state"><div class="spin"></div>Translating…</div>';
+  else if (r.note && tab === 'orig') h = '<div class="note">' + esc(r.note) + '</div>';
   $('rState').innerHTML = h;
   if ($('retryBtn')) $('retryBtn').onclick = () => retry();
   $('trBar').hidden = !(r.status === 'done' && tab === 'tr' && !r.trJob);
@@ -436,7 +437,8 @@ function renderUsage() {
   const g = u.groq_audio;
   if (g && g['x-ratelimit-remaining-audio-seconds'] && u.now - g.at < 3600) groqNote = '<p class="muted small">Groq reported ' + min(+g['x-ratelimit-remaining-audio-seconds']) + ' left at your last transcription.</p>';
   b.innerHTML =
-    '<div class="ucard"><h3>Transcription · Groq free plan</h3>' + urow('Last hour', u.audio_hour, L.audio_hour, min) + urow('Last 24 hours', u.audio_day, L.audio_day, min) + groqNote + '</div>' +
+    (u.cohere ? '<div class="ucard"><h3>Arabic & mixed · Cohere free key</h3>' + urow('Calls this month', u.month.co || 0, L.cohere_month || 1000, n) + '<p class="muted small">Each call is about 2 minutes of audio. When calls run out, Scribe uses Whisper instead.</p></div>' : '') +
+    '<div class="ucard"><h3>' + (u.cohere ? 'English & backup · Groq free plan' : 'Transcription · Groq free plan') + '</h3>' + urow('Last hour', u.audio_hour, L.audio_hour, min) + urow('Last 24 hours', u.audio_day, L.audio_day, min) + groqNote + '</div>' +
     '<div class="ucard"><h3>Translation · last 24 hours</h3>' + urow('Requests', u.chat_requests_day, L.chat_requests_day, n) + urow('Tokens', u.chat_tokens_day, L.chat_tokens_day, n) + '</div>' +
     '<div class="ucard"><h3>This month</h3><div class="urow"><div class="row"><span>Audio transcribed</span><b>' + esc(hm(u.month.a)) + '</b></div></div><div class="urow"><div class="row"><span>Jobs</span><b>' + n(u.month.jobs) + '</b></div></div>' +
       urow('Server cost (estimate)', u.month.c, L.modal_credit, v => '$' + v.toFixed(v < 0.1 ? 3 : 2)) +
